@@ -1,0 +1,9 @@
+{
+    "pid": 3504,
+    "rip": "00007FF66B861493",
+    "target": "00007FF66B881A70",
+    "access_type": "READ",
+    "dump_path": "C:\\Users\\Username\\Desktop\\VT_Plugin\\Agent\\dump_52257718_00007FF66B861000.bin",
+    "description": "LocalPlayer_Entity",
+    "timestamp": 52257718
+}

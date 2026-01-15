@@ -1,0 +1,280 @@
+#include "AddressConfig.h"
+#include "memory.h"
+
+HANDLE tmpThread;
+HANDLE hThread;
+bool StopUpdate = false;
+using namespace AddressConfig;
+std::map<uintptr_t, bool> AdressEptStatus;
+std::vector<AddressConfigItem> AddressConfig::AddressConfigVector;
+DWORD WINAPI AddressConfigUpdate(LPVOID);
+DWORD WINAPI CheckVtable(LPVOID);
+AddressConfig::AddressConfigItem::AddressConfigItem()
+{
+	ModuleBase = 0;
+	FinalAddress = 0;
+	AccessType = EPT_BREAKPOINT_TYPE::EptBreakpointTypeInvalid;
+	AccessSize = EPT_BREAKPOINT_SIZE::EptBreakpointSizeInvalid;
+	EptStatus = 0;
+}
+void AddressConfigItem::SetModuleBase(uintptr_t Base, std::string modname)
+{
+	ModuleBase = Base;
+	ModuleName = modname;
+}
+
+void AddressConfigItem::AddSubOffset(uintptr_t Offset)
+{
+	OffsetVector.push_back(Offset);
+}
+
+void AddressConfig::AddressConfigItem::SetAccessType(EPT_BREAKPOINT_TYPE Type)
+{
+	AccessType = Type;
+}
+
+void AddressConfig::AddressConfigItem::SetAccessSize(EPT_BREAKPOINT_SIZE Size)
+{
+	AccessSize = Size;
+}
+
+void AddressConfig::AddressConfigItem::SetDescriptor(std::string Desc)
+{
+	Descriptor = Desc;
+}
+
+void AddressConfig::AddressConfigItem::Clear()
+{
+	for (auto& EptHandle : EptHandleVector)
+	{
+		if (EptHandle)
+		{
+			vt_clearbreakpoint(EptHandle);
+		}
+	}
+
+}
+void AddressConfig::AddressConfigItem::Disable()
+{
+	for (auto& EptHandle : EptHandleVector)
+	{
+		if (EptHandle)
+		{
+			vt_disablebreakpoint(EptHandle);
+		}
+	}
+
+}
+uintptr_t AddressConfig::AddressConfigItem::UpdateFinalAddress()
+{
+	uintptr_t Base = ModuleBase;
+	uintptr_t FinalBase = 0;
+	if (OffsetVector.size() == 0)
+	{
+		return Base;
+	}
+	for (auto& offset : OffsetVector)
+	{
+		FinalBase = Base + offset;
+		Base = *(uintptr_t*)(FinalBase);
+
+	}
+	return FinalBase;
+}
+void AddressConfig::AddressConfigItem::Update()
+{
+	uintptr_t FinalBase = UpdateFinalAddress();
+	if (FinalBase && FinalBase != FinalAddress)
+	{
+		FinalAddress = FinalBase;
+		PEPT_BREAKPOINT_LOG EptLog = 0;
+
+		if (AccessType == EPT_BREAKPOINT_TYPE::EptBreakpointTypeWrite)
+		{
+			//对所有写的监控事先触发一下写，避免写时复制导致EPT监控不了
+			DWORD Protect = 0;
+			VirtualProtect((PVOID)FinalAddress, 0x8, PAGE_EXECUTE_READWRITE, &Protect);
+			__try
+			{
+				*(char*)FinalAddress = *(char*)FinalAddress;
+			}
+			__except (1)
+			{
+
+			}
+			VirtualProtect((PVOID)FinalAddress, 0x8, Protect, &Protect);
+			// char tmp[9] = "\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF";
+			// 
+			// printf("%p %p\n", *(uintptr_t*)FinalAddress, tmp);
+			// fps_nt->kernel_writeprocessmemory(GetCurrentProcessId(),  (PVOID)tmp, (PVOID)FinalAddress, 8);
+			// printf("%p %p\n", *(uintptr_t*)FinalAddress,tmp);
+		}
+		printf("FinalAddress %p\n", FinalAddress);
+		HANDLE Handle = vt_setbreakpoint(GetCurrentProcessId(), FinalAddress, AccessType, AccessSize, &EptLog);
+		EptLogVector.push_back(EptLog);
+		EptHandleVector.push_back(Handle);
+	}
+}
+void AddressConfig::AddressConfigItem::Show()
+{
+
+	for (size_t i = 0; i < OffsetVector.size(); i++)
+	{
+		if (i == 0)
+		{
+			char PathA[256] = "";
+			sprintf(PathA, "%s+0x%X", ModuleName.c_str(), OffsetVector[i]);
+		}
+		else
+		{
+			char PathA[256] = "";
+			sprintf(PathA, "]+0x%X", OffsetVector[i]);
+		}
+	}
+}
+void AddressConfig::AddAddressConfigItem(AddressConfigItem& Item)
+{
+	AddressConfigVector.push_back(Item);
+}
+
+void AddressConfig::Run()
+{
+
+	StopUpdate = false;
+	for (auto& item : AddressConfigVector)
+	{
+		item.Update();
+	}
+	//hThread = CreateThread(0, 0, AddressConfigUpdate, 0, 0, 0);
+
+}
+
+void AddressConfig::Show()
+{
+
+
+}
+
+void AddressConfig::StopRead()
+{
+	StopUpdate = true;
+	//WaitForSingleObject(hThread, 1000 * 5);
+	//TerminateThread(hThread, 0);//如果上述等待超时则结束掉线程
+	for (auto& item : AddressConfigVector)
+	{
+		if (item.AccessType == EptBreakpointTypeRead) {
+			item.Disable();
+		}
+	}
+
+}
+
+void AddressConfig::Stop()
+{
+	StopUpdate = true;
+	//WaitForSingleObject(hThread, 1000*5);
+	//TerminateThread(hThread, 0);//如果上述等待超时则结束掉线程
+#ifdef TEST_MY
+	if (aimbotenable) {
+		TerminateThread(tmpThread, 0);
+	}
+#endif // TEST_MY
+	
+	for (auto& item : AddressConfigVector)
+	{
+		item.Clear();
+	}
+	vt_verify_all_clear();
+
+}
+int64_t get_local_time_new_new()
+{
+	LARGE_INTEGER StartingTime, freq;
+	QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&StartingTime);
+	return (StartingTime.QuadPart * 1000) / freq.QuadPart;
+}
+
+DWORD WINAPI AddressConfigUpdate(LPVOID)
+{
+	while (!StopUpdate)
+	{
+		for (auto& item : AddressConfigVector)
+		{
+			item.Update();
+		}
+		Sleep(1000);
+	}
+	return 0;
+}
+
+
+/*
+DWORD WINAPI CheckVtable(LPVOID)
+{
+	// for (auto& item : AddressConfigVector) {
+	// 	if (item.AccessType == EptBreakpointTypeWrite && item.UseVt == 0) {
+	// 		
+	// 	}
+	// }
+	while (true)
+	{
+		
+		for (auto& item : AddressConfigVector)
+		{
+			// if (item.AccessType == EptBreakpointTypeWrite && item.UseVt == 2 && GetAsyncKeyState(VK_LBUTTON)) {
+			// 	item.set
+			// }
+			if (item.AccessType == EptBreakpointTypeWrite && item.UseVt == 0 && GetAsyncKeyState(VK_LBUTTON)) {
+				if (item.funcWatchInfo.funcsize) {
+					if (item.funcWatchInfo.SourceCrc == 0) {
+						BYTE* func_addr = (BYTE*)item.UpdateFinalAddress();
+						if (!func_addr || IsBadReadPtr(func_addr, 8)) {
+							continue;
+						}
+						item.funcWatchInfo.SourceCrc = tinycrc::crc32((BYTE*)item.UpdateFinalAddress(), item.funcWatchInfo.funcsize);
+						for (int offset = 0; offset < item.funcWatchInfo.funcsize; offset++) {
+							item.funcWatchInfo.tmp_func[offset] = func_addr[offset];
+						}
+					}
+					if (item.funcWatchInfo.SourceCrc != tinycrc::crc32((BYTE*)item.UpdateFinalAddress(), item.funcWatchInfo.funcsize)) {
+						item.funcWatchInfo.changedtime.push_back(get_local_time_new_new());
+						if (item.funcWatchInfo.isscan == 0) {
+							BYTE* func_addr = (BYTE*)item.UpdateFinalAddress();
+							for (int offset = 0; offset < item.funcWatchInfo.funcsize; offset++) {
+								if (item.funcWatchInfo.tmp_func[offset] != func_addr[offset]) {
+									item.funcWatchInfo.changedoffset.push_back(offset);
+									offset += 0x30;
+								}
+							}
+							item.funcWatchInfo.isscan = 1;
+						}
+						//printf("%p %s %p %p\n", item.UpdateFinalAddress(), item.Descriptor.c_str(), tinycrc::crc32((BYTE*)item.UpdateFinalAddress(), item.funcWatchInfo.funcsize), item.funcWatchInfo.SourceCrc);
+
+					}
+				}
+				else {
+					VtableWatchInfo tmpInfo;
+					item.vtableWatchInfo.watchaddress = item.UpdateFinalAddress();
+					item.vtableWatchInfo.sourcefunc = item.SourceAddress;
+					if (IsBadReadPtr((void*)item.vtableWatchInfo.watchaddress, 8)) {
+						continue;
+					}
+					if (*(uintptr_t*)(item.vtableWatchInfo.watchaddress) == item.vtableWatchInfo.sourcefunc) {
+
+						//printf("%p\n", *(uintptr_t*)FinalBase);
+					}
+					else
+					{
+						item.vtableWatchInfo.changedtime.push_back(get_local_time_new_new());
+						//printf("%p %p\n", *(uintptr_t*)(item.vtableWatchInfo.watchaddress), item.vtableWatchInfo.sourcefunc);
+						item.vtableWatchInfo.changedvalue.push_back(*(uintptr_t*)(item.vtableWatchInfo.watchaddress));
+					}
+				}
+			}
+		}
+		Sleep(20);
+	}
+	return 0;
+}
+*/

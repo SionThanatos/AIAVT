@@ -1,0 +1,28 @@
+{
+    "mappings": [
+        {
+            "category": "Visual Assistance (ESP)",
+            "indicators": [
+                "READ EntityList",
+                "READ PlayerCoords"
+            ],
+            "strategy": "Entity Scan Analysis"
+        },
+        {
+            "category": "Aimbot / Auto-Aim",
+            "indicators": [
+                "READ ViewAngles",
+                "WRITE MouseInput"
+            ],
+            "strategy": "Vector Math Verification"
+        },
+        {
+            "category": "Code Tampering",
+            "indicators": [
+                "WRITE .text Section",
+                "EXECUTE Trampoline"
+            ],
+            "strategy": "Patch Analysis"
+        }
+    ]
+}
